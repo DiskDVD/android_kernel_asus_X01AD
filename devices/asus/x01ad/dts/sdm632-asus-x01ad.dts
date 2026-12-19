@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Initial upstream-style device tree for ASUS ZenFone Max M2 (X01AD).
+ *
+ * This first porting stage establishes the SDM632 + PM8953 + PMI632
+ * board identity using the modern common SoC descriptions. Peripheral
+ * nodes remain disabled until X01AD-specific wiring and power sequencing
+ * are validated against the original board tree and live device.
+ */
+
+/dts-v1/;
+
+#include "sdm632.dtsi"
+#include "pm8953.dtsi"
+#include "pmi632.dtsi"
+
+/ {
+	model = "ASUS ZenFone Max M2 (X01AD)";
+	compatible = "asus,x01ad", "qcom,sdm632";
+	chassis-type = "handset";
+
+	aliases {
+		serial0 = &uart_0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+};

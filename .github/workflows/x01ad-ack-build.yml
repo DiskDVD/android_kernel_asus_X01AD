@@ -1,10 +1,10 @@
-name: X01AD ACK 6.18 baseline
+name: X01AD ACK 6.18 device-tree bring-up
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - android17-6.18-x01ad
+      - x01ad-ack-device-port
     paths:
       - ".github/workflows/x01ad-ack-build.yml"
       - "devices/asus/x01ad/**"
@@ -13,19 +13,24 @@ permissions:
   contents: read
 
 jobs:
-  ack-gki-arm64:
+  x01ad-dtb:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - name: Checkout porting metadata
+      - name: Checkout X01AD port metadata and legacy reference
         uses: actions/checkout@v4
 
-      - name: Install repo and host dependencies
+      - name: Install host dependencies
         shell: bash
         run: |
           set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y git curl python3 openjdk-17-jdk rsync bc bison build-essential flex             libelf-dev libncurses-dev libssl-dev python-is-python3 unzip zip zstd
+          sudo apt-get install -y git curl python3 openjdk-17-jdk rsync bc bison build-essential flex libelf-dev libncurses-dev libssl-dev python-is-python3 unzip zip zstd
+
+      - name: Install repo tool
+        shell: bash
+        run: |
+          set -euxo pipefail
           mkdir -p "${HOME}/bin"
           curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "${HOME}/bin/repo"
           chmod a+x "${HOME}/bin/repo"
@@ -37,11 +42,10 @@ jobs:
           set -euxo pipefail
           mkdir -p ack-work
           cd ack-work
-          repo init -u https://android.googlesource.com/kernel/manifest \
-            -b common-android17-6.18-2026-12 --depth=1
+          repo init -u https://android.googlesource.com/kernel/manifest -b common-android17-6.18-2026-12 --depth=1
           repo sync -c -j"$(nproc)" --no-clone-bundle
 
-      - name: Record source identity and feature availability
+      - name: Record ACK source identity and feature availability
         shell: bash
         run: |
           set -euxo pipefail
@@ -52,23 +56,81 @@ jobs:
             echo "Kernel version:"
             head -n 5 common/Makefile
             echo
-            echo "Kconfig symbol inventory (presence is not the same as enabled):"
-            git -C common grep -n -E '^config (NTSYNC|ZRAM|ZRAM_MULTI_COMP|ZRAM_DEF_COMP_LZ4|ZRAM_DEF_COMP_ZSTD|PSI|UCLAMP_TASK|CPU_FREQ|DEVFREQ)([[:space:]]|$)' || true
-          } | tee ../ack-feature-inventory.txt
+            echo "Kconfig symbol inventory:"
+            git -C common grep -n -E '^config (NTSYNC|ZRAM|ZRAM_MULTI_COMP|PSI|UCLAMP_TASK|CPU_FREQ|DEVFREQ)([[:space:]]|$)' || true
+          } | tee ../x01ad-build-report.txt
 
-      - name: Build generic ACK arm64 GKI distribution
+      - name: Audit legacy X01AD source against ACK 6.18
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 devices/asus/x01ad/audit_ack_port.py \
+            --legacy-root "$GITHUB_WORKSPACE" \
+            --ack-root "$GITHUB_WORKSPACE/ack-work/common" \
+            --output "$GITHUB_WORKSPACE/x01ad-ack-port-inventory.md"
+          cat x01ad-ack-port-inventory.md
+
+      - name: Build generic GKI baseline
         shell: bash
         run: |
           set -euxo pipefail
           cd ack-work
           tools/bazel run //common:kernel_aarch64_dist -- --destdir="$GITHUB_WORKSPACE/ack-dist"
 
-      - name: Upload baseline artifacts and inventory
+      - name: Inject X01AD DTS
+        shell: bash
+        run: |
+          set -euxo pipefail
+          COMMON="$GITHUB_WORKSPACE/ack-work/common"
+          QCOM_DTS="$COMMON/arch/arm64/boot/dts/qcom"
+          test -f "$QCOM_DTS/sdm632.dtsi"
+          test -f "$QCOM_DTS/msm8953.dtsi"
+          test -f "$QCOM_DTS/pm8953.dtsi"
+          test -f "$QCOM_DTS/pmi632.dtsi"
+          cp devices/asus/x01ad/dts/sdm632-asus-x01ad.dts "$QCOM_DTS/"
+          grep -qF 'sdm632-asus-x01ad.dtb' "$QCOM_DTS/Makefile" || echo 'dtb-$(CONFIG_ARCH_QCOM) += sdm632-asus-x01ad.dtb' >> "$QCOM_DTS/Makefile"
+
+      - name: Apply X01AD config and resolve Kconfig dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          COMMON="$GITHUB_WORKSPACE/ack-work/common"
+          OUT="$GITHUB_WORKSPACE/out-x01ad"
+          make -C "$COMMON" O="$OUT" ARCH=arm64 gki_defconfig
+          while read -r line; do
+            [[ "$line" == CONFIG_* ]] || continue
+            symbol="${line#CONFIG_}"
+            symbol="${symbol%%=*}"
+            "$COMMON/scripts/config" --file "$OUT/.config" --enable "$symbol"
+          done < "$GITHUB_WORKSPACE/devices/asus/x01ad/config/x01ad-ack.fragment"
+          make -C "$COMMON" O="$OUT" ARCH=arm64 olddefconfig
+          {
+            echo "Resolved X01AD platform config:"
+            grep -E '^(CONFIG_(ARCH_QCOM|COMMON_CLK_QCOM|MSM_GCC_8953|PINCTRL_MSM8953|INTERCONNECT_QCOM_MSM8953|MFD_SPMI_PMIC|MFD_QCOM_RPM|MMC_SDHCI_MSM|SERIAL_MSM|USB_DWC3_QCOM|QCOM_TSENS)=|# CONFIG_(ARCH_QCOM|COMMON_CLK_QCOM|MSM_GCC_8953|PINCTRL_MSM8953|INTERCONNECT_QCOM_MSM8953|MFD_SPMI_PMIC|MFD_QCOM_RPM|MMC_SDHCI_MSM|SERIAL_MSM|USB_DWC3_QCOM|QCOM_TSENS) is not set)' "$OUT/.config" || true
+          } | tee -a "$GITHUB_WORKSPACE/x01ad-build-report.txt"
+          cp "$OUT/.config" "$GITHUB_WORKSPACE/x01ad-gki-config"
+
+      - name: Compile X01AD device tree
+        shell: bash
+        run: |
+          set -euxo pipefail
+          COMMON="$GITHUB_WORKSPACE/ack-work/common"
+          OUT="$GITHUB_WORKSPACE/out-x01ad"
+          make -C "$COMMON" O="$OUT" ARCH=arm64 -j"$(nproc)" arch/arm64/boot/dts/qcom/sdm632-asus-x01ad.dtb
+          test -s "$OUT/arch/arm64/boot/dts/qcom/sdm632-asus-x01ad.dtb"
+          sha256sum "$OUT/arch/arm64/boot/dts/qcom/sdm632-asus-x01ad.dtb" | tee -a "$GITHUB_WORKSPACE/x01ad-build-report.txt"
+          mkdir -p "$GITHUB_WORKSPACE/x01ad-dtb"
+          cp "$OUT/arch/arm64/boot/dts/qcom/sdm632-asus-x01ad.dtb" "$GITHUB_WORKSPACE/x01ad-dtb/"
+
+      - name: Upload GKI baseline, X01AD DTB, config and audits
         uses: actions/upload-artifact@v4
         with:
-          name: x01ad-ack-6.18-gki-baseline
+          name: x01ad-ack-6.18-dtb-bringup
           path: |
             ack-dist/**
-            ack-feature-inventory.txt
+            x01ad-dtb/**
+            x01ad-gki-config
+            x01ad-build-report.txt
+            x01ad-ack-port-inventory.md
           if-no-files-found: error
           retention-days: 14
