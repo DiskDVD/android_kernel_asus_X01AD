@@ -1,0 +1,74 @@
+name: X01AD ACK 6.18 baseline
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - android17-6.18-x01ad
+    paths:
+      - ".github/workflows/x01ad-ack-build.yml"
+      - "devices/asus/x01ad/**"
+
+permissions:
+  contents: read
+
+jobs:
+  ack-gki-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout porting metadata
+        uses: actions/checkout@v4
+
+      - name: Install repo and host dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y git curl python3 openjdk-17-jdk rsync bc bison build-essential flex             libelf-dev libncurses-dev libssl-dev python-is-python3 unzip zip zstd
+          mkdir -p "${HOME}/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "${HOME}/bin/repo"
+          chmod a+x "${HOME}/bin/repo"
+          echo "${HOME}/bin" >> "$GITHUB_PATH"
+
+      - name: Sync Android Common Kernel manifest
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p ack-work
+          cd ack-work
+          repo init -u https://android.googlesource.com/kernel/manifest \
+            -b common-android17-6.18-2026-12 --depth=1
+          repo sync -c -j"$(nproc)" --no-clone-bundle
+
+      - name: Record source identity and feature availability
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd ack-work
+          {
+            echo "Manifest: common-android17-6.18-2026-12"
+            echo "Common HEAD: $(git -C common rev-parse HEAD)"
+            echo "Kernel version:"
+            head -n 5 common/Makefile
+            echo
+            echo "Kconfig symbol inventory (presence is not the same as enabled):"
+            git -C common grep -n -E '^config (NTSYNC|ZRAM|ZRAM_MULTI_COMP|ZRAM_DEF_COMP_LZ4|ZRAM_DEF_COMP_ZSTD|PSI|UCLAMP_TASK|CPU_FREQ|DEVFREQ)([[:space:]]|$)' || true
+          } | tee ../ack-feature-inventory.txt
+
+      - name: Build generic ACK arm64 GKI distribution
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd ack-work
+          tools/bazel run //common:kernel_aarch64_dist -- --destdir="$GITHUB_WORKSPACE/ack-dist"
+
+      - name: Upload baseline artifacts and inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: x01ad-ack-6.18-gki-baseline
+          path: |
+            ack-dist/**
+            ack-feature-inventory.txt
+          if-no-files-found: error
+          retention-days: 14
