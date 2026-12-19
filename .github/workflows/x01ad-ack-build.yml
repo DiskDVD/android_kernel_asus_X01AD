@@ -86,7 +86,7 @@ jobs:
           OUT="$GITHUB_WORKSPACE/out-x01ad"
           make -C "$COMMON" O="$OUT" ARCH=arm64 gki_defconfig
           while read -r line; do
-            [[ -z "$line" || "$line" == \\#* ]] && continue
+            [[ "$line" == CONFIG_* ]] || continue
             symbol="${line#CONFIG_}"
             symbol="${symbol%%=*}"
             "$COMMON/scripts/config" --file "$OUT/.config" --enable "$symbol"
