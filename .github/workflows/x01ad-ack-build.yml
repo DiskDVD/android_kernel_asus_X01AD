@@ -78,14 +78,19 @@ jobs:
           cp devices/asus/x01ad/dts/sdm632-asus-x01ad.dts "$QCOM_DTS/"
           grep -qF 'sdm632-asus-x01ad.dtb' "$QCOM_DTS/Makefile" || echo 'dtb-$(CONFIG_ARCH_QCOM) += sdm632-asus-x01ad.dtb' >> "$QCOM_DTS/Makefile"
 
-      - name: Merge X01AD config and resolve Kconfig dependencies
+      - name: Apply X01AD config and resolve Kconfig dependencies
         shell: bash
         run: |
           set -euxo pipefail
           COMMON="$GITHUB_WORKSPACE/ack-work/common"
           OUT="$GITHUB_WORKSPACE/out-x01ad"
           make -C "$COMMON" O="$OUT" ARCH=arm64 gki_defconfig
-          "$COMMON/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" "$GITHUB_WORKSPACE/devices/asus/x01ad/config/x01ad-ack.fragment"
+          while read -r line; do
+            [[ -z "$line" || "$line" == \\#* ]] && continue
+            symbol="${line#CONFIG_}"
+            symbol="${symbol%%=*}"
+            "$COMMON/scripts/config" --file "$OUT/.config" --enable "$symbol"
+          done < "$GITHUB_WORKSPACE/devices/asus/x01ad/config/x01ad-ack.fragment"
           make -C "$COMMON" O="$OUT" ARCH=arm64 olddefconfig
           {
             echo "Resolved X01AD platform config:"
