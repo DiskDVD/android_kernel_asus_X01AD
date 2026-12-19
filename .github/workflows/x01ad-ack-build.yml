@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - android17-6.18-x01ad
+      - x01ad-ack-port-foundation
     paths:
       - ".github/workflows/x01ad-ack-build.yml"
       - "devices/asus/x01ad/**"
@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - name: Checkout porting metadata
+      - name: Checkout porting metadata and legacy X01AD reference
         uses: actions/checkout@v4
 
       - name: Install repo and host dependencies
@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y git curl python3 openjdk-17-jdk rsync bc bison build-essential flex             libelf-dev libncurses-dev libssl-dev python-is-python3 unzip zip zstd
+          sudo apt-get install -y git curl python3 openjdk-17-jdk rsync bc bison build-essential flex libelf-dev libncurses-dev libssl-dev python-is-python3 unzip zip zstd device-tree-compiler
           mkdir -p "${HOME}/bin"
           curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "${HOME}/bin/repo"
           chmod a+x "${HOME}/bin/repo"
@@ -56,6 +56,16 @@ jobs:
             git -C common grep -n -E '^config (NTSYNC|ZRAM|ZRAM_MULTI_COMP|ZRAM_DEF_COMP_LZ4|ZRAM_DEF_COMP_ZSTD|PSI|UCLAMP_TASK|CPU_FREQ|DEVFREQ)([[:space:]]|$)' || true
           } | tee ../ack-feature-inventory.txt
 
+      - name: Audit legacy X01AD board against selected ACK source
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 devices/asus/x01ad/audit_ack_port.py \
+            --legacy-root "$GITHUB_WORKSPACE" \
+            --ack-root "$GITHUB_WORKSPACE/ack-work/common" \
+            --output "$GITHUB_WORKSPACE/x01ad-ack-port-inventory.md"
+          cat x01ad-ack-port-inventory.md
+
       - name: Build generic ACK arm64 GKI distribution
         shell: bash
         run: |
@@ -70,5 +80,6 @@ jobs:
           path: |
             ack-dist/**
             ack-feature-inventory.txt
+            x01ad-ack-port-inventory.md
           if-no-files-found: error
           retention-days: 14
