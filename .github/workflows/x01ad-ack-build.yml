@@ -116,7 +116,9 @@ jobs:
           set -euxo pipefail
           COMMON="$GITHUB_WORKSPACE/ack-work/common"
           OUT="$GITHUB_WORKSPACE/out-x01ad"
-          make -C "$COMMON" O="$OUT" ARCH=arm64 -j"$(nproc)" arch/arm64/boot/dts/qcom/sdm632-asus-x01ad.dtb
+          # Kbuild's arm64 DTS sub-make expects the path relative to arch/arm64/boot/dts.
+          # Passing the repository-relative path duplicates the dtstree prefix.
+          make -C "$COMMON" O="$OUT" ARCH=arm64 -j"$(nproc)" qcom/sdm632-asus-x01ad.dtb
           test -s "$OUT/arch/arm64/boot/dts/qcom/sdm632-asus-x01ad.dtb"
           sha256sum "$OUT/arch/arm64/boot/dts/qcom/sdm632-asus-x01ad.dtb" | tee -a "$GITHUB_WORKSPACE/x01ad-build-report.txt"
           mkdir -p "$GITHUB_WORKSPACE/x01ad-dtb"
